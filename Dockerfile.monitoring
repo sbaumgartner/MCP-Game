@@ -1,0 +1,26 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements for monitoring dashboard
+COPY monitoring_requirements.txt .
+RUN pip install --no-cache-dir -r monitoring_requirements.txt
+
+# Copy application files
+COPY monitoring_dashboard.py .
+COPY templates/ templates/
+
+# Expose port
+EXPOSE 5000
+
+# Set environment variables
+ENV FLASK_APP=monitoring_dashboard.py
+ENV FLASK_ENV=production
+
+# Run the monitoring dashboard
+CMD ["python", "monitoring_dashboard.py"]

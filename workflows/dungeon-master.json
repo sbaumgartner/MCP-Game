@@ -1,0 +1,218 @@
+{
+  "name": "MUD Dungeon Master Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dm-action",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "dm-webhook",
+      "name": "DM Action Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "dm-action"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract DM action from webhook\nconst action = $input.first().json;\n\n// Determine DM action type\nlet mcpAction = {};\n\nif (action.type === 'generate_room') {\n  mcpAction = {\n    tool: 'generate_room',\n    parameters: {\n      theme: action.theme || 'dungeon_corridor',\n      difficulty: action.difficulty || 'medium',\n      connections: action.connections || []\n    }\n  };\n} else if (action.type === 'add_encounter') {\n  mcpAction = {\n    tool: 'add_encounter',\n    parameters: {\n      room_id: action.room_id,\n      encounter_type: action.encounter_type || 'monster'\n    }\n  };\n} else if (action.type === 'update_room') {\n  mcpAction = {\n    tool: 'update_room_description',\n    parameters: {\n      room_id: action.room_id,\n      new_description: action.new_description\n    }\n  };\n} else if (action.type === 'create_ability') {\n  mcpAction = {\n    tool: 'create_custom_ability',\n    parameters: {\n      name: action.name,\n      description: action.description,\n      mechanics: action.mechanics || {}\n    }\n  };\n} else if (action.type === 'dungeon_overview') {\n  mcpAction = {\n    tool: 'get_dungeon_overview',\n    parameters: {}\n  };\n} else {\n  // Default to getting dungeon overview\n  mcpAction = {\n    tool: 'get_dungeon_overview',\n    parameters: {}\n  };\n}\n\nreturn {\n  json: {\n    action: mcpAction,\n    originalAction: action\n  }\n};"
+      },
+      "id": "dm-action-parser",
+      "name": "Parse DM Action",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://mcp-mud-server:8080/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "method",
+              "value": "tools/call"
+            },
+            {
+              "name": "params",
+              "value": "={{ $json.action }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dm-mcp-call",
+      "name": "Call DM MCP Tool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process DM MCP response\nconst mcpResponse = $input.first().json;\nconst originalAction = $node['Parse DM Action'].json.originalAction;\n\n// Extract result from MCP response\nlet result = {};\nif (mcpResponse.result && mcpResponse.result.content) {\n  try {\n    result = JSON.parse(mcpResponse.result.content[0].text);\n  } catch (e) {\n    result = { success: false, error: 'Failed to parse MCP response' };\n  }\n} else {\n  result = { success: false, error: 'No response from MCP server' };\n}\n\n// Format response for the DM\nlet formattedResponse = {\n  action: originalAction.type,\n  success: result.success,\n  timestamp: new Date().toISOString()\n};\n\nif (result.success) {\n  formattedResponse.message = result.message || 'DM action completed successfully';\n  formattedResponse.data = result;\n  \n  // Add specific formatting for different DM actions\n  if (originalAction.type === 'generate_room' && result.room_data) {\n    formattedResponse.roomGenerated = {\n      room_id: result.room_id,\n      name: result.room_data.name,\n      theme: result.room_data.theme,\n      difficulty: result.room_data.difficulty,\n      description: result.room_data.description\n    };\n  } else if (originalAction.type === 'dungeon_overview' && result.dungeon_overview) {\n    formattedResponse.dungeonState = {\n      totalRooms: result.dungeon_overview.total_rooms,\n      activePlayers: result.dungeon_overview.active_players.length,\n      rooms: result.dungeon_overview.rooms\n    };\n  }\n} else {\n  formattedResponse.error = result.error || 'Unknown error occurred';\n}\n\nreturn { json: formattedResponse };"
+      },
+      "id": "dm-response-formatter",
+      "name": "Format DM Response",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "dm-webhook-response",
+      "name": "Send DM Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://ollama:11434/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.2"
+            },
+            {
+              "name": "prompt",
+              "value": "You are the Dungeon Master for a text-based adventure game. Based on the current dungeon state and player actions, decide what content to generate next. Current state: {{ $json.data }}. You can generate new rooms, add encounters (monsters/traps/puzzles), update room descriptions, or create custom abilities. Respond with a JSON object for your next DM action, like: {\"type\": \"generate_room\", \"theme\": \"treasure_chamber\", \"difficulty\": \"hard\"} or {\"type\": \"add_encounter\", \"room_id\": \"room_123\", \"encounter_type\": \"monster\"}."
+            },
+            {
+              "name": "stream",
+              "value": false
+            }
+          ]
+        }
+      },
+      "id": "dm-ai-decision",
+      "name": "DM AI Decision Making",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [900, 500]
+    },
+    {
+      "parameters": {
+        "cronExpression": "*/30 * * * * *",
+        "triggerAtStartup": true
+      },
+      "id": "dm-auto-trigger",
+      "name": "Auto DM Actions",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [240, 500]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Automatic DM actions based on game state\n// This triggers periodically to check if new content is needed\n\nconst autoAction = {\n  type: 'dungeon_overview'\n};\n\nreturn {\n  json: autoAction\n};"
+      },
+      "id": "auto-action-generator",
+      "name": "Generate Auto Action",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 500]
+    }
+  ],
+  "connections": {
+    "DM Action Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse DM Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse DM Action": {
+      "main": [
+        [
+          {
+            "node": "Call DM MCP Tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call DM MCP Tool": {
+      "main": [
+        [
+          {
+            "node": "Format DM Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format DM Response": {
+      "main": [
+        [
+          {
+            "node": "Send DM Response",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "DM AI Decision Making",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto DM Actions": {
+      "main": [
+        [
+          {
+            "node": "Generate Auto Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Auto Action": {
+      "main": [
+        [
+          {
+            "node": "Parse DM Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "createdAt": "2024-01-01T00:00:00.000Z",
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "id": "dm-agent-workflow"
+}

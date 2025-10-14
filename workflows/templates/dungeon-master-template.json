@@ -1,0 +1,184 @@
+{
+  "name": "MUD Dungeon Master Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dm-action",
+        "responseMode": "responseNode",
+        "responseData": "allEntries"
+      },
+      "id": "dm-webhook",
+      "name": "DM Action Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://mcp-mud-server:8080/mcp/tools/call",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "tool",
+              "value": "={{ $json.action }}"
+            },
+            {
+              "name": "arguments",
+              "value": "={{ $json.arguments }}"
+            },
+            {
+              "name": "agent_type",
+              "value": "dungeon_master"
+            }
+          ]
+        }
+      },
+      "id": "dm-mcp-call",
+      "name": "Call DM MCP Tool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://ollama:11434/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.2"
+            },
+            {
+              "name": "prompt",
+              "value": "You are an experienced Dungeon Master running a fantasy MUD game. Based on the current dungeon state and player actions, generate appropriate content. Current state: {{ $json.dungeon_state }}. Player action: {{ $json.player_action }}. Create engaging rooms, encounters, and narrative elements."
+            },
+            {
+              "name": "stream",
+              "value": false
+            }
+          ]
+        }
+      },
+      "id": "dm-ai-generation",
+      "name": "DM Content Generation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 500]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "dm-response",
+      "name": "Send DM Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "cronExpression": "*/30 * * * * *",
+        "triggerAtStartup": true
+      },
+      "id": "auto-generation-trigger",
+      "name": "Auto Content Generation",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [240, 700]
+    },
+    {
+      "parameters": {
+        "url": "http://mcp-mud-server:8080/mcp/tools/call",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "tool",
+              "value": "get_dungeon_overview"
+            },
+            {
+              "name": "arguments",
+              "value": "{}"
+            }
+          ]
+        }
+      },
+      "id": "check-dungeon-state",
+      "name": "Check Dungeon State",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 700]
+    }
+  ],
+  "connections": {
+    "DM Action Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call DM MCP Tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call DM MCP Tool": {
+      "main": [
+        [
+          {
+            "node": "Send DM Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto Content Generation": {
+      "main": [
+        [
+          {
+            "node": "Check Dungeon State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "timezone": "America/New_York"
+  },
+  "versionId": "1"
+}

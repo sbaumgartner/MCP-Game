@@ -1,0 +1,161 @@
+version: '3.8'
+
+services:
+  # DynamoDB Local
+  dynamodb-local:
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath ./data"
+    image: "amazon/dynamodb-local:latest"
+    container_name: dynamodb-local
+    ports:
+      - "8000:8000"
+    volumes:
+      - "./docker/dynamodb:/home/dynamodblocal/data"
+    working_dir: /home/dynamodblocal
+
+  # RabbitMQ
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  # Ollama for local LLM
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+
+  # MCP MUD Game Server
+  mcp-mud-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp-server
+    container_name: mcp-mud-server
+    ports:
+      - "8080:8080"
+    depends_on:
+      - dynamodb-local
+      - rabbitmq
+      - ollama
+    environment:
+      - DYNAMODB_ENDPOINT=http://dynamodb-local:8000
+      - RABBITMQ_HOST=rabbitmq
+      - OLLAMA_HOST=http://ollama:11434
+      - AWS_ACCESS_KEY_ID=dummy
+      - AWS_SECRET_ACCESS_KEY=dummy
+      - AWS_REGION=us-east-1
+    volumes:
+      - .:/app
+    command: python http_server.py
+
+  # n8n Base (for creating player and DM agents)
+  n8n-base:
+    image: n8nio/n8n:latest
+    container_name: n8n-base
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=admin
+      - WEBHOOK_URL=http://localhost:5678/
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/home/node/workflows
+
+  # Player Agent 1
+  n8n-player1:
+    image: n8nio/n8n:latest
+    container_name: n8n-player1
+    ports:
+      - "5679:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=player1
+      - N8N_BASIC_AUTH_PASSWORD=player1
+      - WEBHOOK_URL=http://localhost:5679/
+      - PLAYER_ID=player1
+      - CHARACTER_NAME=Thorin
+      - CHARACTER_CLASS=warrior
+    volumes:
+      - n8n_player1_data:/home/node/.n8n
+      - ./workflows:/home/node/workflows
+    depends_on:
+      - mcp-mud-server
+
+  # Player Agent 2
+  n8n-player2:
+    image: n8nio/n8n:latest
+    container_name: n8n-player2
+    ports:
+      - "5680:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=player2
+      - N8N_BASIC_AUTH_PASSWORD=player2
+      - WEBHOOK_URL=http://localhost:5680/
+      - PLAYER_ID=player2
+      - CHARACTER_NAME=Lyra
+      - CHARACTER_CLASS=mage
+    volumes:
+      - n8n_player2_data:/home/node/.n8n
+      - ./workflows:/home/node/workflows
+    depends_on:
+      - mcp-mud-server
+
+  # Dungeon Master Agent
+  n8n-dm:
+    image: n8nio/n8n:latest
+    container_name: n8n-dm
+    ports:
+      - "5681:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=dm
+      - N8N_BASIC_AUTH_PASSWORD=dm
+      - WEBHOOK_URL=http://localhost:5681/
+      - AGENT_TYPE=dungeon_master
+    volumes:
+      - n8n_dm_data:/home/node/.n8n
+      - ./workflows:/home/node/workflows
+    depends_on:
+      - mcp-mud-server
+      - ollama
+
+  # Monitoring Dashboard
+  monitoring-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.monitoring
+    container_name: monitoring-dashboard
+    ports:
+      - "5000:5000"
+    depends_on:
+      - dynamodb-local
+      - mcp-mud-server
+    environment:
+      - DYNAMODB_ENDPOINT=http://dynamodb-local:8000
+      - AWS_ACCESS_KEY_ID=dummy
+      - AWS_SECRET_ACCESS_KEY=dummy
+      - AWS_REGION=us-east-1
+    volumes:
+      - .:/app
+
+volumes:
+  rabbitmq_data:
+  ollama_data:
+  n8n_data:
+  n8n_player1_data:
+  n8n_player2_data:
+  n8n_dm_data:

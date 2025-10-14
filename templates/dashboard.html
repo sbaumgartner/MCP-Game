@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MUD Game Monitor</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: #ffffff;
+            min-height: 100vh;
+        }
+
+        .header {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 1rem 2rem;
+            border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #4CAF50;
+            margin-right: 0.5rem;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: auto auto auto;
+            gap: 1.5rem;
+            padding: 2rem;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            padding: 1.5rem;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+
+        .card h2 {
+            margin-bottom: 1rem;
+            color: #FFD700;
+            border-bottom: 2px solid rgba(255, 215, 0, 0.3);
+            padding-bottom: 0.5rem;
+        }
+
+        .stats-grid {
+            grid-column: span 2;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+        }
+
+        .stat-card {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
+            padding: 1rem;
+            text-align: center;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .stat-number {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #4CAF50;
+            display: block;
+        }
+
+        .stat-label {
+            font-size: 0.9rem;
+            opacity: 0.8;
+            margin-top: 0.5rem;
+        }
+
+        .players-section {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .player-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            border-left: 4px solid;
+        }
+
+        .player-item.warrior { border-left-color: #FF6B6B; }
+        .player-item.mage { border-left-color: #4ECDC4; }
+        .player-item.rogue { border-left-color: #45B7D1; }
+        .player-item.cleric { border-left-color: #FFA726; }
+
+        .player-name {
+            font-weight: bold;
+            margin-bottom: 0.25rem;
+        }
+
+        .player-stats {
+            font-size: 0.85rem;
+            opacity: 0.8;
+        }
+
+        .health-bar, .mana-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 3px;
+            margin: 0.25rem 0;
+            overflow: hidden;
+        }
+
+        .health-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #FF6B6B, #4CAF50);
+            transition: width 0.3s ease;
+        }
+
+        .mana-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #2196F3, #9C27B0);
+            transition: width 0.3s ease;
+        }
+
+        .actions-section {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .action-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            border-left: 4px solid #4CAF50;
+        }
+
+        .action-item.pending { border-left-color: #FFC107; }
+        .action-item.failed { border-left-color: #F44336; }
+
+        .action-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.25rem;
+        }
+
+        .action-player {
+            font-weight: bold;
+        }
+
+        .action-time {
+            font-size: 0.8rem;
+            opacity: 0.7;
+        }
+
+        .action-details {
+            font-size: 0.9rem;
+            opacity: 0.9;
+        }
+
+        .dungeon-section {
+            grid-column: span 2;
+        }
+
+        .room-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1rem;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .room-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            padding: 1rem;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .room-name {
+            font-weight: bold;
+            margin-bottom: 0.5rem;
+            color: #FFD700;
+        }
+
+        .room-details {
+            font-size: 0.85rem;
+            opacity: 0.8;
+        }
+
+        .room-connections {
+            margin-top: 0.5rem;
+            font-size: 0.8rem;
+        }
+
+        .connection {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            padding: 0.2rem 0.4rem;
+            margin: 0.1rem;
+        }
+
+        .validation-section {
+            grid-column: span 2;
+        }
+
+        .validation-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            border-left: 4px solid;
+        }
+
+        .validation-item.error { border-left-color: #F44336; }
+        .validation-item.warning { border-left-color: #FFC107; }
+        .validation-item.info { border-left-color: #2196F3; }
+        .validation-item.success { border-left-color: #4CAF50; }
+
+        .refresh-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .refresh-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .scrollable {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .scrollable::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .scrollable::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+        }
+
+        .scrollable::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 3px;
+        }
+
+        .scrollable::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1><span class="status-indicator"></span>MUD Game Monitor</h1>
+        <p>Real-time monitoring of player actions and dungeon structure</p>
+    </div>
+
+    <div class="dashboard">
+        <!-- Statistics Overview -->
+        <div class="card stats-grid">
+            <div class="stat-card">
+                <span class="stat-number" id="total-players">0</span>
+                <div class="stat-label">Total Players</div>
+            </div>
+            <div class="stat-card">
+                <span class="stat-number" id="active-players">0</span>
+                <div class="stat-label">Active Players</div>
+            </div>
+            <div class="stat-card">
+                <span class="stat-number" id="total-rooms">0</span>
+                <div class="stat-label">Total Rooms</div>
+            </div>
+            <div class="stat-card">
+                <span class="stat-number" id="recent-actions">0</span>
+                <div class="stat-label">Recent Actions</div>
+            </div>
+            <div class="stat-card">
+                <span class="stat-number" id="total-monsters">0</span>
+                <div class="stat-label">Monsters</div>
+            </div>
+            <div class="stat-card">
+                <span class="stat-number" id="total-connections">0</span>
+                <div class="stat-label">Room Connections</div>
+            </div>
+        </div>
+
+        <!-- Players Section -->
+        <div class="card">
+            <h2>Active Players</h2>
+            <div class="players-section scrollable" id="players-list">
+                <div class="loading">Loading players...</div>
+            </div>
+        </div>
+
+        <!-- Recent Actions -->
+        <div class="card">
+            <h2>Recent Actions</h2>
+            <div class="actions-section scrollable" id="actions-list">
+                <div class="loading">Loading actions...</div>
+            </div>
+        </div>
+
+        <!-- Dungeon Structure -->
+        <div class="card dungeon-section">
+            <h2>Dungeon Map <button class="refresh-btn" onclick="refreshDungeon()">Refresh</button></h2>
+            <div class="room-grid scrollable" id="dungeon-rooms">
+                <div class="loading">Loading dungeon...</div>
+            </div>
+        </div>
+
+        <!-- Validation Results -->
+        <div class="card validation-section">
+            <h2>Dungeon Validation <button class="refresh-btn" onclick="refreshValidation()">Validate</button></h2>
+            <div class="scrollable" id="validation-results">
+                <div class="loading">Loading validation...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize Socket.IO connection
+        const socket = io();
+
+        // Data storage
+        let playersData = [];
+        let actionsData = [];
+        let dungeonData = {};
+        let validationData = {};
+
+        // Socket event handlers
+        socket.on('connect', function() {
+            console.log('Connected to monitoring server');
+            loadAllData();
+        });
+
+        socket.on('new_actions', function(actions) {
+            console.log('New actions received:', actions);
+            updateActions(actions);
+        });
+
+        socket.on('dungeon_updated', function(data) {
+            console.log('Dungeon updated:', data);
+            refreshDungeon();
+        });
+
+        socket.on('stats_update', function(stats) {
+            console.log('Stats updated:', stats);
+            updateStatistics(stats);
+        });
+
+        // Load all data on page load
+        function loadAllData() {
+            loadPlayers();
+            loadActions();
+            loadDungeon();
+            loadStatistics();
+            loadValidation();
+        }
+
+        // API calls
+        async function loadPlayers() {
+            try {
+                const response = await fetch('/api/players');
+                playersData = await response.json();
+                renderPlayers();
+            } catch (error) {
+                console.error('Error loading players:', error);
+            }
+        }
+
+        async function loadActions() {
+            try {
+                const response = await fetch('/api/actions?limit=20');
+                actionsData = await response.json();
+                renderActions();
+            } catch (error) {
+                console.error('Error loading actions:', error);
+            }
+        }
+
+        async function loadDungeon() {
+            try {
+                const response = await fetch('/api/dungeon');
+                dungeonData = await response.json();
+                renderDungeon();
+            } catch (error) {
+                console.error('Error loading dungeon:', error);
+            }
+        }
+
+        async function loadStatistics() {
+            try {
+                const response = await fetch('/api/statistics');
+                const stats = await response.json();
+                updateStatistics(stats);
+            } catch (error) {
+                console.error('Error loading statistics:', error);
+            }
+        }
+
+        async function loadValidation() {
+            try {
+                const response = await fetch('/api/validation');
+                validationData = await response.json();
+                renderValidation();
+            } catch (error) {
+                console.error('Error loading validation:', error);
+            }
+        }
+
+        // Rendering functions
+        function renderPlayers() {
+            const container = document.getElementById('players-list');
+            
+            if (playersData.length === 0) {
+                container.innerHTML = '<div class="loading">No players found</div>';
+                return;
+            }
+
+            container.innerHTML = playersData.map(player => `
+                <div class="player-item ${player.character_class}">
+                    <div class="player-name">${player.character_name} (${player.character_class})</div>
+                    <div class="player-stats">Level ${player.level} | Room: ${player.current_room}</div>
+                    <div class="health-bar">
+                        <div class="health-fill" style="width: ${(player.health / player.max_health) * 100}%"></div>
+                    </div>
+                    <div class="mana-bar">
+                        <div class="mana-fill" style="width: ${(player.mana / player.max_mana) * 100}%"></div>
+                    </div>
+                    <div class="player-stats">HP: ${player.health}/${player.max_health} | MP: ${player.mana}/${player.max_mana}</div>
+                </div>
+            `).join('');
+        }
+
+        function renderActions() {
+            const container = document.getElementById('actions-list');
+            
+            if (actionsData.length === 0) {
+                container.innerHTML = '<div class="loading">No recent actions</div>';
+                return;
+            }
+
+            container.innerHTML = actionsData.map(action => `
+                <div class="action-item ${action.result.toLowerCase()}">
+                    <div class="action-header">
+                        <span class="action-player">${action.player_id}</span>
+                        <span class="action-time">${formatTime(action.timestamp)}</span>
+                    </div>
+                    <div class="action-details">
+                        ${action.action_type}: ${JSON.stringify(action.details)}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderDungeon() {
+            const container = document.getElementById('dungeon-rooms');
+            
+            if (!dungeonData.rooms || Object.keys(dungeonData.rooms).length === 0) {
+                container.innerHTML = '<div class="loading">No rooms found</div>';
+                return;
+            }
+
+            container.innerHTML = Object.values(dungeonData.rooms).map(room => `
+                <div class="room-item">
+                    <div class="room-name">${room.name}</div>
+                    <div class="room-details">
+                        <div><strong>Theme:</strong> ${room.theme}</div>
+                        <div><strong>Difficulty:</strong> ${room.difficulty}</div>
+                        <div><strong>Items:</strong> ${room.items.length}</div>
+                        <div><strong>Monsters:</strong> ${room.monsters.length}</div>
+                        <div><strong>Players:</strong> ${room.players_present.length}</div>
+                    </div>
+                    <div class="room-connections">
+                        ${Object.entries(room.exits).map(([dir, target]) => 
+                            `<span class="connection">${dir} → ${target}</span>`
+                        ).join('')}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderValidation() {
+            const container = document.getElementById('validation-results');
+            
+            if (!validationData.issues) {
+                container.innerHTML = '<div class="loading">Validation data not available</div>';
+                return;
+            }
+
+            if (validationData.total_issues === 0) {
+                container.innerHTML = `
+                    <div class="validation-item success">
+                        <strong>✓ Dungeon structure is valid!</strong><br>
+                        Checked ${validationData.rooms_checked} rooms with no issues found.
+                    </div>
+                `;
+                return;
+            }
+
+            const issueHTML = validationData.issues.map(issue => `
+                <div class="validation-item ${getIssueClass(issue.type)}">
+                    <strong>${getIssueIcon(issue.type)} ${issue.type.replace(/_/g, ' ').toUpperCase()}</strong><br>
+                    ${issue.description}
+                </div>
+            `).join('');
+
+            container.innerHTML = `
+                <div class="validation-item warning">
+                    <strong>⚠ Found ${validationData.total_issues} issues in dungeon structure</strong>
+                </div>
+                ${issueHTML}
+            `;
+        }
+
+        function updateStatistics(stats) {
+            document.getElementById('total-players').textContent = stats.total_players || 0;
+            document.getElementById('active-players').textContent = stats.active_players || 0;
+            document.getElementById('total-rooms').textContent = stats.total_rooms || 0;
+            document.getElementById('recent-actions').textContent = stats.recent_actions || 0;
+            document.getElementById('total-monsters').textContent = stats.total_monsters || 0;
+            document.getElementById('total-connections').textContent = stats.total_connections || 0;
+        }
+
+        function updateActions(newActions) {
+            // Prepend new actions to existing list
+            actionsData = [...newActions, ...actionsData].slice(0, 20);
+            renderActions();
+        }
+
+        // Utility functions
+        function formatTime(timestamp) {
+            if (!timestamp) return 'Unknown';
+            try {
+                const date = new Date(timestamp);
+                return date.toLocaleTimeString();
+            } catch {
+                return 'Invalid time';
+            }
+        }
+
+        function getIssueClass(issueType) {
+            switch(issueType) {
+                case 'broken_connection': return 'error';
+                case 'orphaned_room': return 'warning';
+                case 'placeholder_connection': return 'info';
+                case 'unidirectional_connection': return 'warning';
+                default: return 'warning';
+            }
+        }
+
+        function getIssueIcon(issueType) {
+            switch(issueType) {
+                case 'broken_connection': return '❌';
+                case 'orphaned_room': return '⚠️';
+                case 'placeholder_connection': return '🔗';
+                case 'unidirectional_connection': return '↗️';
+                default: return '⚠️';
+            }
+        }
+
+        // Refresh functions
+        function refreshDungeon() {
+            loadDungeon();
+        }
+
+        function refreshValidation() {
+            loadValidation();
+        }
+
+        // Auto-refresh every 30 seconds
+        setInterval(loadAllData, 30000);
+    </script>
+</body>
+</html>
